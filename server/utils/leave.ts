@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { query } from "./db";
 
 export const LEAVE_TYPES = ["annual", "sick", "personal"] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
@@ -18,21 +18,25 @@ export function workingDays(start: string, end: string): number {
 }
 
 /** Days still available for a leave type in a given year. */
-export function remainingDays(userId: number, leaveType: LeaveType, year: number): number | null {
-  const row = db
-    .prepare("SELECT entitlement, used FROM balances WHERE user_id = ? AND leave_type = ? AND year = ?")
-    .get(userId, leaveType, year) as { entitlement: number; used: number } | undefined;
+export async function remainingDays(
+  userId: number,
+  leaveType: LeaveType,
+  year: number,
+): Promise<number | null> {
+  const [row] = await query<{ entitlement: number; used: number }>(
+    "SELECT entitlement, used FROM balances WHERE user_id = $1 AND leave_type = $2 AND year = $3",
+    [userId, leaveType, year],
+  );
   return row ? row.entitlement - row.used : null;
 }
 
 /** True when the member already has a pending or approved request covering any of these dates. */
-export function overlapsExisting(userId: number, start: string, end: string): boolean {
-  const row = db
-    .prepare(
-      `SELECT 1 FROM leave_requests
-       WHERE user_id = ? AND status IN ('pending', 'approved')
-         AND start_date <= ? AND end_date >= ?`,
-    )
-    .get(userId, end, start);
-  return row !== undefined;
+export async function overlapsExisting(userId: number, start: string, end: string): Promise<boolean> {
+  const rows = await query(
+    `SELECT 1 FROM leave_requests
+     WHERE user_id = $1 AND status IN ('pending', 'approved')
+       AND start_date <= $2 AND end_date >= $3`,
+    [userId, end, start],
+  );
+  return rows.length > 0;
 }

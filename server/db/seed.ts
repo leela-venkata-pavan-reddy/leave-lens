@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { PoolClient } from "pg";
 
 import { hashPassword } from "../utils/password";
 
@@ -61,51 +61,39 @@ function workingDays(start: string, end: string): number {
   return count;
 }
 
-export function seedSampleData(db: DatabaseSync): void {
+export async function seedSampleData(client: PoolClient): Promise<void> {
   const year = new Date().getFullYear();
   const passwordHash = hashPassword(SAMPLE_PASSWORD);
 
-  const insertTeam = db.prepare("INSERT INTO teams (name) VALUES (?)");
   const teamIds = new Map<string, number>();
   for (const name of TEAMS) {
-    teamIds.set(name, Number(insertTeam.run(name).lastInsertRowid));
+    const { rows } = await client.query<{ id: number }>(
+      "INSERT INTO teams (name) VALUES ($1) RETURNING id",
+      [name],
+    );
+    teamIds.set(name, rows[0].id);
   }
 
-  const insertUser = db.prepare(
-    "INSERT INTO users (team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)",
-  );
   const userIds = new Map<string, number>();
   for (const person of PEOPLE) {
-    const result = insertUser.run(
-      teamIds.get(person.team)!,
-      person.name,
-      person.email,
-      passwordHash,
-      person.role,
+    const { rows } = await client.query<{ id: number }>(
+      "INSERT INTO users (team_id, name, email, password_hash, role) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+      [teamIds.get(person.team)!, person.name, person.email, passwordHash, person.role],
     );
-    userIds.set(person.email, Number(result.lastInsertRowid));
+    userIds.set(person.email, rows[0].id);
   }
 
   const usedDays = new Map<string, number>();
-  const insertRequest = db.prepare(
-    `INSERT INTO leave_requests
-      (user_id, leave_type, start_date, end_date, days, note, status, decision_reason)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
   for (const request of REQUESTS) {
     const userId = userIds.get(request.email)!;
     const start = `${year}-${request.start}`;
     const end = `${year}-${request.end}`;
     const days = workingDays(start, end);
-    insertRequest.run(
-      userId,
-      request.type,
-      start,
-      end,
-      days,
-      request.note,
-      request.status,
-      request.reason ?? "",
+    await client.query(
+      `INSERT INTO leave_requests
+        (user_id, leave_type, start_date, end_date, days, note, status, decision_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [userId, request.type, start, end, days, request.note, request.status, request.reason ?? ""],
     );
     if (request.status === "approved") {
       const key = `${userId}:${request.type}`;
@@ -113,17 +101,11 @@ export function seedSampleData(db: DatabaseSync): void {
     }
   }
 
-  const insertBalance = db.prepare(
-    "INSERT INTO balances (user_id, leave_type, year, entitlement, used) VALUES (?, ?, ?, ?, ?)",
-  );
   for (const userId of userIds.values()) {
     for (const type of Object.keys(ENTITLEMENTS) as LeaveType[]) {
-      insertBalance.run(
-        userId,
-        type,
-        year,
-        ENTITLEMENTS[type],
-        usedDays.get(`${userId}:${type}`) ?? 0,
+      await client.query(
+        "INSERT INTO balances (user_id, leave_type, year, entitlement, used) VALUES ($1, $2, $3, $4, $5)",
+        [userId, type, year, ENTITLEMENTS[type], usedDays.get(`${userId}:${type}`) ?? 0],
       );
     }
   }

@@ -1,7 +1,7 @@
 import { defineHandler } from "nitro";
 import { createError, getRouterParam, readBody, setResponseStatus } from "nitro/h3";
 
-import { db } from "../../../../utils/db";
+import { pool, query, ready } from "../../../../utils/db";
 import { remainingDays, type LeaveType } from "../../../../utils/leave";
 import { currentUser } from "../../../../utils/session";
 
@@ -20,7 +20,7 @@ interface PendingRequest {
 }
 
 export default defineHandler(async (event) => {
-  const user = currentUser(event);
+  const user = await currentUser(event);
   if (!user) {
     setResponseStatus(event, 401);
     return { error: "Not signed in" };
@@ -37,13 +37,12 @@ export default defineHandler(async (event) => {
   const reason = (body?.reason ?? "").trim().slice(0, 300);
 
   const id = Number(getRouterParam(event, "id"));
-  const request = db
-    .prepare(
-      `SELECT r.user_id AS userId, u.team_id AS teamId, r.leave_type AS leaveType, r.days,
+  const [request] = await query<PendingRequest>(
+    `SELECT r.user_id AS "userId", u.team_id AS "teamId", r.leave_type AS "leaveType", r.days,
         CAST(substr(r.start_date, 1, 4) AS INTEGER) AS year, r.status
-       FROM leave_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ?`,
-    )
-    .get(id) as PendingRequest | undefined;
+       FROM leave_requests r JOIN users u ON u.id = r.user_id WHERE r.id = $1`,
+    [id],
+  );
   if (!request || request.teamId !== user.teamId || request.userId === user.id) {
     throw createError({ statusCode: 404, statusMessage: "Request not found" });
   }
@@ -52,20 +51,30 @@ export default defineHandler(async (event) => {
   }
 
   if (action === "approve") {
-    const remaining = remainingDays(request.userId, request.leaveType, request.year);
+    const remaining = await remainingDays(request.userId, request.leaveType, request.year);
     if (remaining === null || request.days > remaining) {
       throw createError({ statusCode: 409, statusMessage: "Balance too low to approve" });
     }
-    db.exec("BEGIN");
-    db.prepare(
-      "UPDATE balances SET used = used + ? WHERE user_id = ? AND leave_type = ? AND year = ?",
-    ).run(request.days, request.userId, request.leaveType, request.year);
-    db.prepare("UPDATE leave_requests SET status = 'approved' WHERE id = ?").run(id);
-    db.exec("COMMIT");
+    await ready;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "UPDATE balances SET used = used + $1 WHERE user_id = $2 AND leave_type = $3 AND year = $4",
+        [request.days, request.userId, request.leaveType, request.year],
+      );
+      await client.query("UPDATE leave_requests SET status = 'approved' WHERE id = $1", [id]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   } else {
-    db.prepare("UPDATE leave_requests SET status = 'declined', decision_reason = ? WHERE id = ?").run(
-      reason,
-      id,
+    await query(
+      "UPDATE leave_requests SET status = 'declined', decision_reason = $1 WHERE id = $2",
+      [reason, id],
     );
   }
   return { ok: true };

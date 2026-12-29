@@ -1,7 +1,7 @@
 import { defineHandler } from "nitro";
 import { createError, readBody, setResponseStatus } from "nitro/h3";
 
-import { db } from "../../utils/db";
+import { query } from "../../utils/db";
 import {
   DATE_PATTERN,
   LEAVE_TYPES,
@@ -20,7 +20,7 @@ interface RequestBody {
 }
 
 export default defineHandler(async (event) => {
-  const user = currentUser(event);
+  const user = await currentUser(event);
   if (!user) {
     setResponseStatus(event, 401);
     return { error: "Not signed in" };
@@ -48,21 +48,20 @@ export default defineHandler(async (event) => {
   }
 
   const year = Number(startDate.slice(0, 4));
-  const remaining = remainingDays(user.id, leaveType, year);
+  const remaining = await remainingDays(user.id, leaveType, year);
   if (remaining === null || days > remaining) {
     throw createError({ statusCode: 400, statusMessage: "Not enough leave balance" });
   }
 
-  if (overlapsExisting(user.id, startDate, endDate)) {
+  if (await overlapsExisting(user.id, startDate, endDate)) {
     throw createError({ statusCode: 409, statusMessage: "These dates overlap an existing request" });
   }
 
-  const result = db
-    .prepare(
-      `INSERT INTO leave_requests (user_id, leave_type, start_date, end_date, days, note, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
-    )
-    .run(user.id, leaveType, startDate, endDate, days, note);
+  const [created] = await query<{ id: number }>(
+    `INSERT INTO leave_requests (user_id, leave_type, start_date, end_date, days, note, status)
+     VALUES ($1, $2, $3, $4, $5, $6, 'pending') RETURNING id`,
+    [user.id, leaveType, startDate, endDate, days, note],
+  );
   setResponseStatus(event, 201);
-  return { id: Number(result.lastInsertRowid) };
+  return { id: created.id };
 });

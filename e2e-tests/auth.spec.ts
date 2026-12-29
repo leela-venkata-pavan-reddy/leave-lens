@@ -1,9 +1,9 @@
-import { DatabaseSync } from "node:sqlite";
+import { Client } from "pg";
 import { test, expect } from "@playwright/test";
 
+import { SAMPLE_PASSWORD } from "../server/db/seed";
+
 const SAMPLE_EMAIL = "marcus.lee@leavelens.example";
-const SAMPLE_PASSWORD = process.env.SIGNIN_PASSWORD;
-const TEST_DB = process.env.BOLT_DATABASE_FILE ?? "./data.test.db";
 
 test("a correct sign-in opens the dashboard [R1.1]", async ({ page }) => {
   await page.goto("/login");
@@ -11,7 +11,7 @@ test("a correct sign-in opens the dashboard [R1.1]", async ({ page }) => {
   await page.getByLabel("Password").fill(SAMPLE_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/dashboard");
   await expect(page.getByRole("heading", { name: "Welcome, Marcus" })).toBeVisible();
 });
 
@@ -42,23 +42,27 @@ test("signing out ends the session and shows sign-in [R1.3]", async ({ page }) =
 });
 
 test("the sample data has 8 or more members in 2 teams, each with balances and requests [R8.1]", async () => {
-  const db = new DatabaseSync(TEST_DB);
-  const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  const count = async (sql: string) => Number((await client.query(sql)).rows[0].n);
 
-  expect(count("SELECT COUNT(*) AS n FROM users")).toBeGreaterThanOrEqual(8);
-  expect(count("SELECT COUNT(DISTINCT team_id) AS n FROM users")).toBe(2);
+  expect(await count("SELECT COUNT(*) AS n FROM users")).toBeGreaterThanOrEqual(8);
+  expect(await count("SELECT COUNT(DISTINCT team_id) AS n FROM users")).toBe(2);
   expect(
-    count("SELECT COUNT(*) AS n FROM users u WHERE NOT EXISTS (SELECT 1 FROM balances b WHERE b.user_id = u.id)"),
+    await count("SELECT COUNT(*) AS n FROM users u WHERE NOT EXISTS (SELECT 1 FROM balances b WHERE b.user_id = u.id)"),
   ).toBe(0);
-  expect(count("SELECT COUNT(DISTINCT user_id) AS n FROM leave_requests")).toBeGreaterThan(0);
-  db.close();
+  expect(await count("SELECT COUNT(DISTINCT user_id) AS n FROM leave_requests")).toBeGreaterThan(0);
+  await client.end();
 });
 
 test("the sample data is loaded once, so people can sign in with it on first run [R8.2]", async ({ page }) => {
-  const db = new DatabaseSync(TEST_DB);
-  const teams = (db.prepare("SELECT COUNT(*) AS n FROM teams").get() as { n: number }).n;
-  const duplicates = (db.prepare("SELECT COUNT(*) - COUNT(DISTINCT email) AS n FROM users").get() as { n: number }).n;
-  db.close();
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  const teams = Number((await client.query("SELECT COUNT(*) AS n FROM teams")).rows[0].n);
+  const duplicates = Number(
+    (await client.query("SELECT COUNT(*) - COUNT(DISTINCT email) AS n FROM users")).rows[0].n,
+  );
+  await client.end();
   expect(teams).toBe(2);
   expect(duplicates).toBe(0);
 
