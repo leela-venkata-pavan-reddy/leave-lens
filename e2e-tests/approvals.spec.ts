@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 
-const PASSWORD = "Welcome-LeaveLens1";
+const PASSWORD = process.env.SIGNIN_PASSWORD;
 const PRIYA = "priya.shah@leavelens.example";
 const MARCUS = "marcus.lee@leavelens.example";
 const OMAR = "omar.haddad@leavelens.example";
