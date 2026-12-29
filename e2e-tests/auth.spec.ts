@@ -3,6 +3,12 @@ import { test, expect } from "@playwright/test";
 
 import { SAMPLE_PASSWORD } from "../server/db/seed";
 
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // No .env.local here; DATABASE_URL must already be in the environment.
+}
+
 const SAMPLE_EMAIL = "marcus.lee@leavelens.example";
 
 test("a correct sign-in opens the dashboard [R1.1]", async ({ page }) => {
