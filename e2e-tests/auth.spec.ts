@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "@playwright/test";
 
 const SAMPLE_EMAIL = "marcus.lee@leavelens.example";
-const SAMPLE_PASSWORD = "Welcome-LeaveLens1";
+const SAMPLE_PASSWORD = process.env.SIGNIN_PASSWORD;
 const TEST_DB = process.env.BOLT_DATABASE_FILE ?? "./data.test.db";
 
 test("a correct sign-in opens the dashboard [R1.1]", async ({ page }) => {

@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 const MARCUS_EMAIL = "marcus.lee@leavelens.example";
 const PRIYA_EMAIL = "priya.shah@leavelens.example";
-const SAMPLE_PASSWORD = "Welcome-LeaveLens1";
+const SAMPLE_PASSWORD = process.env.SIGNIN_PASSWORD;
 const YEAR = new Date().getFullYear();
 
 async function signIn(page: Page, email: string, welcome: string) {

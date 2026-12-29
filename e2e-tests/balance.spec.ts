@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 const SAMPLE_EMAIL = "marcus.lee@leavelens.example";
-const SAMPLE_PASSWORD = "Welcome-LeaveLens1";
+const SAMPLE_PASSWORD = process.env.SIGNIN_PASSWORD;
 
 async function signInAsMarcus(page: Page) {
   await page.goto("/login");
