@@ -1,60 +1,100 @@
 /**
- * Sign-in for an app that keeps its own users (Supabase and Neon have their
- * own). Signing in or out shows on every screen at once, and is kept between
- * visits.
+ * Sign-in for the app. The server keeps the session (an httpOnly cookie); this
+ * file only asks the server who is signed in and shows the result on every screen.
  *
  *   // src/App.tsx: the sign-in page is open to everyone, the rest needs a user
- *   <Routes>
- *     <Route path="/login" element={<Login />} />
- *     <Route path="/*" element={<RequireSignIn><AppShell ...>...</AppShell></RequireSignIn>} />
- *   </Routes>
+ *   <Route path="/login" element={<SignIn />} />
+ *   <Route path="/*" element={<RequireSignIn>...</RequireSignIn>} />
  *
- *   // the sign-in button on the Login page: on to where they were going
- *   const navigate = useNavigate();
- *   const location = useLocation();
- *   signIn({ name: "Alex Morgan", email: "alex@example.com", role: "admin" });
- *   navigate(location.state?.from ?? "/");
+ *   const user = useUser();          // the signed-in person, or null
+ *   const signOut = useSignOut();    // await signOut() ends the session
  *
- *   // anywhere: who is signed in (null when nobody is), and signing out
- *   const user = useUser();
- *   <Button onClick={signOut}>Sign out</Button>
- *
- * This decides what the screens show. It is not protection: anyone can change
- * what their own browser stores. When the app has a server, anything private
- * is checked there too.
+ * The server checks every private request too; this only decides what is shown.
  */
 import type { ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router-dom";
 
-import { createStore } from "@/lib/store";
+import { ErrorState } from "@/components/states/ErrorState";
+import { LoadingState } from "@/components/states/LoadingState";
 
 export interface User {
+  id: number;
   name: string;
-  email?: string;
-  /** What this person may do, when the app has kinds of user. */
-  role?: string;
+  email: string;
+  role: "member" | "manager";
+  teamId: number;
+  teamName: string;
 }
 
-const session = createStore<User | null>("session", () => null);
+const SESSION_KEY = ["session"];
 
-/** Who is signed in, or null. Redraws when that changes. */
+async function fetchSession(): Promise<User | null> {
+  const res = await fetch("/api/auth/me");
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error("We could not check your sign-in.");
+  return res.json();
+}
+
+/** Who is signed in, or null. */
 export function useUser(): User | null {
-  return session.use();
+  const { data } = useQuery({ queryKey: SESSION_KEY, queryFn: fetchSession, staleTime: Infinity, retry: false });
+  return data ?? null;
 }
 
-export function signIn(user: User): void {
-  session.set(user);
+/** Signs in with email and password. Throws with the server's message when refused. */
+export function useSignIn() {
+  const queryClient = useQueryClient();
+  return async (email: string, password: string): Promise<void> => {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? "Sign-in failed. Try again.");
+    queryClient.setQueryData(SESSION_KEY, data as User);
+  };
 }
 
-export function signOut(): void {
-  session.set(null);
+/** Ends the session on the server and forgets the signed-in person here. */
+export function useSignOut() {
+  const queryClient = useQueryClient();
+  return async (): Promise<void> => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    queryClient.setQueryData(SESSION_KEY, null);
+  };
 }
 
 /** Shows its content only to someone signed in; sends anyone else to /login. */
 export function RequireSignIn({ children }: { children: ReactNode }) {
-  const user = useUser();
   const location = useLocation();
-  if (!user) {
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError } = useQuery({
+    queryKey: SESSION_KEY,
+    queryFn: fetchSession,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-12">
+        <LoadingState variant="list" count={3} />
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-12">
+        <ErrorState
+          message="We could not check your sign-in. Check your connection and try again."
+          onRetry={() => queryClient.invalidateQueries({ queryKey: SESSION_KEY })}
+        />
+      </div>
+    );
+  }
+  if (!data) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
   return <>{children}</>;
